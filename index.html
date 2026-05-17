@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>10種 3D 網頁動態效果</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- OrbitControls 允許滑鼠互動 -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden; /* 防止滾動條 */
+            background-color: #111;
+            color: white;
+            font-family: 'Inter', sans-serif;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1; /* 確保畫布在下方 */
+        }
+        nav {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            z-index: 10; /* 確保導航列在最上方 */
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 1rem;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.5rem;
+        }
+        button {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white;
+            padding: 0.5rem 1rem;
+            border-radius: 9999px; /* 全圓角 */
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-size: 0.875rem;
+        }
+        button:hover {
+            background: rgba(255, 255, 255, 0.3);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        button.active {
+            background: #3b82f6; /* Tailwind blue-500 */
+            border-color: #60a5fa; /* Tailwind blue-400 */
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.5);
+        }
+        #info-panel {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            pointer-events: none; /* 允許點擊穿透 */
+        }
+        h1 { margin-top: 0; margin-bottom: 5px; font-size: 1.2rem; }
+        p { margin: 0; font-size: 0.9rem; color: #ccc; }
+    </style>
+</head>
+<body>
+
+    <nav id="effect-nav">
+        <!-- 按鈕將由 JS 動態生成 -->
+    </nav>
+
+    <!-- 資訊面板 -->
+    <div id="info-panel">
+        <h1 id="effect-title">載入中...</h1>
+        <p id="effect-desc">請稍候。</p>
+        <p style="font-size: 0.75rem; margin-top: 8px; color: #888;">提示: 可使用滑鼠拖曳旋轉，滾輪縮放。</p>
+    </div>
+
+    <!-- 3D 畫布容器 -->
+    <div id="canvas-container"></div>
+
+    <script>
+        // 基本設定
+        let scene, camera, renderer, controls;
+        let currentEffectObjects = []; // 儲存當前效果建立的物件，以便清理
+        let animationId;
+        
+        // 特效設定資料
+        const effects = [
+            { id: 'cube', name: '旋轉方塊陣列', desc: '由多個旋轉小方塊組成的大方塊陣列。' },
+            { id: 'particles', name: '星空粒子', desc: '漂浮在空間中，緩慢移動的發光粒子。' },
+            { id: 'waves', name: '幾何波浪', desc: '由網格組成的平面，產生如波浪般的起伏。' },
+            { id: 'rings', name: '交錯星環', desc: '多個不同角度旋轉的圓環，形成複雜的幾何圖形。' },
+            { id: 'dna', name: 'DNA 雙螺旋', desc: '由球體和圓柱體組成的旋轉雙螺旋結構。' },
+            { id: 'torusKnot', name: '扭結環面', desc: '一個複雜且不斷旋轉、變色的扭結形狀。' },
+            { id: 'floating', name: '懸浮多面體', desc: '隨機散佈在空間中，緩慢旋轉和上下浮動的多面體。' },
+            { id: 'tunnel', name: '時空隧道', desc: '視角穿梭於由圓環組成的無限隧道中。' },
+            { id: 'sphere', name: '脈動球體', desc: '由頂點組成，會像呼吸一樣縮放的球體。' },
+            { id: 'lines', name: '連接線段', desc: '隨機移動的點，當距離夠近時會以線段相連。' }
+        ];
+
+        let currentEffectId = 'cube';
+
+        // 初始化
+        function init() {
+            const container = document.getElementById('canvas-container');
+
+            // 場景
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x111111, 0.02);
+
+            // 相機
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 30;
+
+            // 渲染器
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            container.appendChild(renderer.domElement);
+
+            // 控制器 (允許使用者滑鼠互動)
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.autoRotate = false; // 有些效果我們自定義旋轉
+
+            // 光源
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambientLight);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(10, 20, 10);
+            scene.add(directionalLight);
+
+            // 建立導航選單
+            createNavigation();
+
+            // 視窗大小改變事件
+            window.addEventListener('resize', onWindowResize, false);
+
+            // 啟動初始效果
+            switchEffect(currentEffectId);
+        }
+
+        function createNavigation() {
+            const nav = document.getElementById('effect-nav');
+            effects.forEach(effect => {
+                const btn = document.createElement('button');
+                btn.textContent = effect.name;
+                btn.onclick = () => switchEffect(effect.id);
+                btn.id = `btn-${effect.id}`;
+                nav.appendChild(btn);
+            });
+        }
+
+        function switchEffect(id) {
+            currentEffectId = id;
+            
+            // 更新 UI
+            effects.forEach(effect => {
+                const btn = document.getElementById(`btn-${effect.id}`);
+                if (btn) {
+                    if (effect.id === id) {
+                        btn.classList.add('active');
+                        document.getElementById('effect-title').textContent = effect.name;
+                        document.getElementById('effect-desc').textContent = effect.desc;
+                    } else {
+                        btn.classList.remove('active');
+                    }
+                }
+            });
+
+            // 清理舊場景
+            clearScene();
+
+            // 重置相機
+            camera.position.set(0, 0, 30);
+            controls.target.set(0, 0, 0);
+
+            // 載入新效果
+            switch(id) {
+                case 'cube': createCubeArray(); break;
+                case 'particles': createParticles(); break;
+                case 'waves': createWaves(); break;
+                case 'rings': createRings(); break;
+                case 'dna': createDNA(); break;
+                case 'torusKnot': createTorusKnot(); break;
+                case 'floating': createFloatingShapes(); break;
+                case 'tunnel': createTunnel(); break;
+                case 'sphere': createPulsingSphere(); break;
+                case 'lines': createConnectingLines(); break;
+            }
+        }
+
+        function clearScene() {
+            if (animationId) cancelAnimationFrame(animationId);
+            
+            currentEffectObjects.forEach(obj => {
+                scene.remove(obj);
+                if (obj.geometry) obj.geometry.dispose();
+                if (obj.material) {
+                    if (Array.isArray(obj.material)) {
+                        obj.material.forEach(m => m.dispose());
+                    } else {
+                        obj.material.dispose();
+                    }
+                }
+            });
+            currentEffectObjects = [];
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ==========================================
+        // 效果 1: 旋轉方塊陣列
+        // ==========================================
+        function createCubeArray() {
+            const group = new THREE.Group();
+            const geometry = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+            const material = new THREE.MeshPhongMaterial({ 
+                color: 0x3b82f6, 
+                shininess: 100,
+                specular: 0xffffff
+            });
+
+            const size = 5;
+            const spacing = 3;
+            const offset = (size * spacing) / 2 - (spacing / 2);
+
+            for(let x = 0; x < size; x++) {
+                for(let y = 0; y < size; y++) {
+                    for(let z = 0; z < size; z++) {
+                        const cube = new THREE.Mesh(geometry, material);
+                        cube.position.set(
+                            x * spacing - offset,
+                            y * spacing - offset,
+                            z * spacing - offset
+                        );
+                        // 儲存初始位置用於動畫
+                        cube.userData.origPos = cube.position.clone();
+                        group.add(cube);
+                    }
+                }
+            }
+
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.001;
+                
+                group.rotation.x = time * 0.2;
+                group.rotation.y = time * 0.3;
+
+                group.children.forEach((child, i) => {
+                    // 讓小方塊自身旋轉
+                    child.rotation.x += 0.01;
+                    child.rotation.y += 0.02;
+                    
+                    // 微微浮動
+                    const offset = i * 0.1;
+                    child.position.y = child.userData.origPos.y + Math.sin(time * 2 + offset) * 0.5;
+                });
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 2: 星空粒子
+        // ==========================================
+        function createParticles() {
+            const particleCount = 5000;
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            const colors = new Float32Array(particleCount * 3);
+
+            for (let i = 0; i < particleCount * 3; i+=3) {
+                // 隨機分佈在球形空間
+                const r = 50 * Math.cbrt(Math.random());
+                const theta = Math.random() * 2 * Math.PI;
+                const phi = Math.acos(2 * Math.random() - 1);
+
+                positions[i] = r * Math.sin(phi) * Math.cos(theta);
+                positions[i+1] = r * Math.sin(phi) * Math.sin(theta);
+                positions[i+2] = r * Math.cos(phi);
+
+                // 顏色漸層 (藍色到紫色)
+                const color = new THREE.Color();
+                color.setHSL(0.6 + Math.random() * 0.2, 0.8, 0.5 + Math.random() * 0.5);
+                colors[i] = color.r;
+                colors[i+1] = color.g;
+                colors[i+2] = color.b;
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            // 使用圓形紋理讓粒子看起來像星星
+            const canvas = document.createElement('canvas');
+            canvas.width = 16; canvas.height = 16;
+            const context = canvas.getContext('2d');
+            const gradient = context.createRadialGradient(8, 8, 0, 8, 8, 8);
+            gradient.addColorStop(0, 'rgba(255,255,255,1)');
+            gradient.addColorStop(1, 'rgba(255,255,255,0)');
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, 16, 16);
+            const texture = new THREE.CanvasTexture(canvas);
+
+            const material = new THREE.PointsMaterial({
+                size: 0.5,
+                vertexColors: true,
+                map: texture,
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+
+            const particles = new THREE.Points(geometry, material);
+            scene.add(particles);
+            currentEffectObjects.push(particles);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.0001;
+                
+                particles.rotation.y = time * 0.5;
+                particles.rotation.x = time * 0.2;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 3: 幾何波浪
+        // ==========================================
+        function createWaves() {
+            camera.position.set(0, 15, 30);
+            
+            const geometry = new THREE.PlaneGeometry(60, 60, 30, 30);
+            
+            // 轉換為非索引幾何體以便每個頂點可以獨立著色
+            const nonIndexedGeometry = geometry.toNonIndexed();
+            
+            const material = new THREE.MeshPhongMaterial({
+                color: 0x10b981, // Tailwind emerald-500
+                wireframe: true,
+                side: THREE.DoubleSide
+            });
+
+            const plane = new THREE.Mesh(nonIndexedGeometry, material);
+            plane.rotation.x = -Math.PI / 2;
+            scene.add(plane);
+            currentEffectObjects.push(plane);
+
+            // 儲存原始 Z 座標
+            const positionAttribute = plane.geometry.attributes.position;
+            const vertexCount = positionAttribute.count;
+            const v3 = new THREE.Vector3();
+            
+            plane.userData.origZ = [];
+            for (let i = 0; i < vertexCount; i++) {
+                v3.fromBufferAttribute(positionAttribute, i);
+                plane.userData.origZ.push(v3.z);
+            }
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.002;
+                
+                const positions = plane.geometry.attributes.position;
+                
+                for (let i = 0; i < vertexCount; i++) {
+                    v3.fromBufferAttribute(positions, i);
+                    // 基於 x, y 和時間計算波浪
+                    const waveX = Math.sin(v3.x * 0.2 + time) * 2;
+                    const waveY = Math.cos(v3.y * 0.2 + time) * 2;
+                    
+                    positions.setZ(i, plane.userData.origZ[i] + waveX + waveY);
+                }
+                
+                positions.needsUpdate = true;
+                
+                plane.rotation.z = time * 0.05; // 緩慢旋轉整個平面
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 4: 交錯星環
+        // ==========================================
+        function createRings() {
+            const group = new THREE.Group();
+            const ringCount = 8;
+            
+            for(let i=0; i<ringCount; i++) {
+                const geometry = new THREE.TorusGeometry(8 + i * 1.5, 0.2, 16, 100);
+                
+                // 隨機顏色
+                const color = new THREE.Color();
+                color.setHSL(i/ringCount, 0.8, 0.5);
+                
+                const material = new THREE.MeshBasicMaterial({ 
+                    color: color,
+                    wireframe: i%2===0 // 間隔使用線框
+                });
+                
+                const ring = new THREE.Mesh(geometry, material);
+                
+                // 初始隨機旋轉角度
+                ring.rotation.x = Math.random() * Math.PI;
+                ring.rotation.y = Math.random() * Math.PI;
+                
+                // 儲存旋轉速度
+                ring.userData.rotSpeedX = (Math.random() - 0.5) * 0.02;
+                ring.userData.rotSpeedY = (Math.random() - 0.5) * 0.02;
+                ring.userData.rotSpeedZ = (Math.random() - 0.5) * 0.02;
+                
+                group.add(ring);
+            }
+            
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            // 中心發光球體
+            const sphereGeo = new THREE.SphereGeometry(3, 32, 32);
+            const sphereMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const sphere = new THREE.Mesh(sphereGeo, sphereMat);
+            group.add(sphere);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                
+                group.children.forEach(child => {
+                    if(child.geometry.type === 'TorusGeometry') {
+                        child.rotation.x += child.userData.rotSpeedX;
+                        child.rotation.y += child.userData.rotSpeedY;
+                        child.rotation.z += child.userData.rotSpeedZ;
+                    }
+                });
+
+                group.rotation.y += 0.005;
+                group.rotation.x += 0.002;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 5: DNA 雙螺旋
+        // ==========================================
+        function createDNA() {
+            const group = new THREE.Group();
+            const pairs = 20;
+            const heightSpacing = 1.5;
+            const radius = 4;
+            const angleStep = 0.3;
+
+            const sphereGeo = new THREE.SphereGeometry(0.6, 16, 16);
+            const linkGeo = new THREE.CylinderGeometry(0.2, 0.2, radius * 2, 8);
+            
+            const mat1 = new THREE.MeshPhongMaterial({ color: 0xf43f5e }); // Rose
+            const mat2 = new THREE.MeshPhongMaterial({ color: 0x3b82f6 }); // Blue
+            const linkMat = new THREE.MeshPhongMaterial({ color: 0x9ca3af }); // Gray
+
+            for (let i = 0; i < pairs; i++) {
+                const y = (i - pairs / 2) * heightSpacing;
+                const angle = i * angleStep;
+
+                // 左側球體
+                const s1 = new THREE.Mesh(sphereGeo, mat1);
+                s1.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+                group.add(s1);
+
+                // 右側球體
+                const s2 = new THREE.Mesh(sphereGeo, mat2);
+                s2.position.set(Math.cos(angle + Math.PI) * radius, y, Math.sin(angle + Math.PI) * radius);
+                group.add(s2);
+
+                // 連接線 (需旋轉對齊兩球)
+                const link = new THREE.Mesh(linkGeo, linkMat);
+                link.position.set(0, y, 0);
+                link.rotation.y = -angle; // 圓柱預設沿Y軸，旋轉Y軸使其平躺並指向球體
+                link.rotation.z = Math.PI / 2; // 將圓柱轉平
+                group.add(link);
+            }
+
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                
+                group.rotation.y += 0.01;
+                group.position.y = Math.sin(Date.now() * 0.001) * 2; // 上下浮動
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 6: 扭結環面 (Torus Knot)
+        // ==========================================
+        function createTorusKnot() {
+            const geometry = new THREE.TorusKnotGeometry(8, 2.5, 200, 32, 3, 4);
+            const material = new THREE.MeshStandardMaterial({ 
+                color: 0xa855f7, // Purple
+                roughness: 0.1,
+                metalness: 0.8,
+            });
+            const knot = new THREE.Mesh(geometry, material);
+            scene.add(knot);
+            currentEffectObjects.push(knot);
+
+            // 加入點光源增強金屬感
+            const light1 = new THREE.PointLight(0xff0000, 1, 100);
+            light1.position.set(20, 20, 20);
+            scene.add(light1);
+            
+            const light2 = new THREE.PointLight(0x0000ff, 1, 100);
+            light2.position.set(-20, -20, 20);
+            scene.add(light2);
+            
+            currentEffectObjects.push(light1, light2); // 確保切換時被清除
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.001;
+                
+                knot.rotation.x = time * 0.5;
+                knot.rotation.y = time * 0.3;
+                
+                // 動態改變顏色
+                material.color.setHSL((Math.sin(time * 0.2) + 1) / 2, 0.8, 0.5);
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 7: 懸浮多面體
+        // ==========================================
+        function createFloatingShapes() {
+            const group = new THREE.Group();
+            const shapeCount = 50;
+            
+            const geometries = [
+                new THREE.IcosahedronGeometry(1.5),
+                new THREE.OctahedronGeometry(1.5),
+                new THREE.TetrahedronGeometry(1.5)
+            ];
+
+            const material = new THREE.MeshNormalMaterial({ 
+                flatShading: true,
+                transparent: true,
+                opacity: 0.8
+            });
+
+            for(let i = 0; i < shapeCount; i++) {
+                const geo = geometries[Math.floor(Math.random() * geometries.length)];
+                const mesh = new THREE.Mesh(geo, material);
+                
+                // 散佈在較大範圍
+                mesh.position.set(
+                    (Math.random() - 0.5) * 40,
+                    (Math.random() - 0.5) * 40,
+                    (Math.random() - 0.5) * 40
+                );
+                
+                mesh.rotation.set(
+                    Math.random() * Math.PI,
+                    Math.random() * Math.PI,
+                    Math.random() * Math.PI
+                );
+
+                mesh.userData = {
+                    rotX: (Math.random() - 0.5) * 0.05,
+                    rotY: (Math.random() - 0.5) * 0.05,
+                    floatSpeed: 0.01 + Math.random() * 0.02,
+                    floatOffset: Math.random() * Math.PI * 2,
+                    baseY: mesh.position.y
+                };
+
+                group.add(mesh);
+            }
+
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.001;
+
+                group.children.forEach(child => {
+                    child.rotation.x += child.userData.rotX;
+                    child.rotation.y += child.userData.rotY;
+                    // 上下浮動
+                    child.position.y = child.userData.baseY + Math.sin(time * 2 + child.userData.floatOffset) * 2;
+                });
+                
+                group.rotation.y = time * 0.1;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 8: 時空隧道
+        // ==========================================
+        function createTunnel() {
+            const group = new THREE.Group();
+            const segmentCount = 40;
+            const radius = 8;
+            
+            const geometry = new THREE.TorusGeometry(radius, 0.2, 8, 30);
+            
+            for(let i=0; i<segmentCount; i++) {
+                const material = new THREE.MeshBasicMaterial({ 
+                    color: new THREE.Color().setHSL(i/segmentCount, 1, 0.5),
+                    wireframe: true
+                });
+                const ring = new THREE.Mesh(geometry, material);
+                
+                // 沿Z軸排列
+                ring.position.z = -i * 5;
+                group.add(ring);
+            }
+            
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            // 將相機放在隧道起點
+            camera.position.set(0, 0, 5);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.002;
+                
+                group.children.forEach((ring, i) => {
+                    // 往前移動
+                    ring.position.z += 0.2;
+                    
+                    // 彎曲效果
+                    ring.position.x = Math.sin(time + i * 0.1) * 3;
+                    ring.position.y = Math.cos(time * 0.8 + i * 0.1) * 3;
+
+                    // 如果超出鏡頭，移回最後面
+                    if(ring.position.z > camera.position.z + 5) {
+                        ring.position.z -= segmentCount * 5;
+                    }
+                });
+
+                // 關閉 controls 自動控制，固定視角
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 9: 脈動球體
+        // ==========================================
+        function createPulsingSphere() {
+            const geometry = new THREE.IcosahedronGeometry(10, 4); // 高細分度
+            
+            // 使用 Points 材質
+            const material = new THREE.PointsMaterial({
+                color: 0xf59e0b, // Amber
+                size: 0.2,
+                transparent: true,
+                opacity: 0.8
+            });
+            
+            // 複製一個網格版本用於顯示線條
+            const wireMaterial = new THREE.MeshBasicMaterial({
+                color: 0xf59e0b,
+                wireframe: true,
+                transparent: true,
+                opacity: 0.15
+            });
+
+            const points = new THREE.Points(geometry, material);
+            const mesh = new THREE.Mesh(geometry, wireMaterial);
+            
+            const group = new THREE.Group();
+            group.add(points);
+            group.add(mesh);
+            
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            // 儲存原始頂點位置
+            const positions = geometry.attributes.position;
+            const origPositions = new Float32Array(positions.count * 3);
+            for(let i=0; i<positions.count * 3; i++) {
+                origPositions[i] = positions.array[i];
+            }
+            geometry.userData.origPositions = origPositions;
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                const time = Date.now() * 0.003;
+                
+                group.rotation.y = time * 0.1;
+                group.rotation.x = time * 0.05;
+
+                // 脈動效果 (改變頂點位置)
+                const currentPos = geometry.attributes.position;
+                const orig = geometry.userData.origPositions;
+                const v3 = new THREE.Vector3();
+                
+                // 呼吸縮放比例
+                const scale = 1 + Math.sin(time) * 0.1;
+
+                for (let i = 0; i < currentPos.count; i++) {
+                    v3.set(orig[i*3], orig[i*3+1], orig[i*3+2]);
+                    
+                    // 加入柏林雜訊般的波動 (簡化版使用 sin/cos)
+                    const noise = Math.sin(v3.x * 0.5 + time) * Math.cos(v3.y * 0.5 + time) * 0.5;
+                    
+                    v3.multiplyScalar(scale).addScalar(noise);
+                    
+                    currentPos.setXYZ(i, v3.x, v3.y, v3.z);
+                }
+                currentPos.needsUpdate = true;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // ==========================================
+        // 效果 10: 連接線段 (Plexus Effect)
+        // ==========================================
+        function createConnectingLines() {
+            const group = new THREE.Group();
+            const particleCount = 150;
+            const maxDistance = 8;
+            
+            const particlesGeo = new THREE.BufferGeometry();
+            const particlePositions = new Float32Array(particleCount * 3);
+            const particleVelocities = [];
+
+            for (let i = 0; i < particleCount; i++) {
+                particlePositions[i * 3]     = (Math.random() - 0.5) * 40;
+                particlePositions[i * 3 + 1] = (Math.random() - 0.5) * 40;
+                particlePositions[i * 3 + 2] = (Math.random() - 0.5) * 40;
+                
+                particleVelocities.push({
+                    x: (Math.random() - 0.5) * 0.1,
+                    y: (Math.random() - 0.5) * 0.1,
+                    z: (Math.random() - 0.5) * 0.1
+                });
+            }
+
+            particlesGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+            
+            const pMaterial = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.3,
+                transparent: true,
+                opacity: 0.8
+            });
+            const particles = new THREE.Points(particlesGeo, pMaterial);
+            group.add(particles);
+
+            // 線段幾何體，動態更新
+            const linesGeo = new THREE.BufferGeometry();
+            const linesMat = new THREE.LineBasicMaterial({
+                color: 0x14b8a6, // Teal
+                transparent: true,
+                opacity: 0.4
+            });
+            const lines = new THREE.LineSegments(linesGeo, linesMat);
+            group.add(lines);
+
+            scene.add(group);
+            currentEffectObjects.push(group);
+
+            function animate() {
+                animationId = requestAnimationFrame(animate);
+                
+                const positions = particles.geometry.attributes.position.array;
+                
+                // 更新粒子位置
+                for (let i = 0; i < particleCount; i++) {
+                    positions[i * 3] += particleVelocities[i].x;
+                    positions[i * 3 + 1] += particleVelocities[i].y;
+                    positions[i * 3 + 2] += particleVelocities[i].z;
+
+                    // 邊界反彈
+                    if (Math.abs(positions[i * 3]) > 20) particleVelocities[i].x *= -1;
+                    if (Math.abs(positions[i * 3 + 1]) > 20) particleVelocities[i].y *= -1;
+                    if (Math.abs(positions[i * 3 + 2]) > 20) particleVelocities[i].z *= -1;
+                }
+                particles.geometry.attributes.position.needsUpdate = true;
+
+                // 尋找鄰近點並建立連線
+                const linePositions = [];
+                const lineColors = []; // 如果想要線段顏色漸變可以加
+
+                for (let i = 0; i < particleCount; i++) {
+                    for (let j = i + 1; j < particleCount; j++) {
+                        const dx = positions[i * 3] - positions[j * 3];
+                        const dy = positions[i * 3 + 1] - positions[j * 3 + 1];
+                        const dz = positions[i * 3 + 2] - positions[j * 3 + 2];
+                        const distSq = dx*dx + dy*dy + dz*dz;
+
+                        if (distSq < maxDistance * maxDistance) {
+                            linePositions.push(
+                                positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2],
+                                positions[j * 3], positions[j * 3 + 1], positions[j * 3 + 2]
+                            );
+                        }
+                    }
+                }
+
+                lines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
+                
+                group.rotation.y += 0.002;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+            animate();
+        }
+
+        // 確保載入後執行
+        window.onload = init;
+
+    </script>
+</body>
+</html>
